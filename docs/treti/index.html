@@ -197,6 +197,7 @@
       <div class="sub" id="loadInfo">Načítání…</div>
     </div>
     <div class="toolbar">
+      <button id="btnHome" title="Zpět na domácí přehled">Domů</button>
       <div class="seg" role="group" aria-label="Období">
         <button data-range="24h">24 h</button>
         <button data-range="7d">7 dní</button>
@@ -1189,6 +1190,61 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
 
 if (typeof Chart === 'undefined') showErr('Nepodařilo se načíst knihovnu Chart.js z CDN (offline?).');
 else load();
+</script>
+
+<script>
+// --- navrat na domaci prehled (tablet v kiosku nema tlacitko Zpet) -------------
+// Tlacitko "Domu" funguje vzdy. Automaticky navrat po 5 minutach necinnosti jen pri otevreni
+// s parametrem ?home=1 (tak stranku otevira tablet), jinak se stranka chova jako driv.
+// Cil je napevno zde, nikdy se nebere z adresy. Pred odchodem se overi, ze je prehled dostupny
+// (jeho version.json) - chybova stranka kiosku by na tabletu zustala viset. Kdyz dostupny neni,
+// zustava se zde a zkusi se to znovu pri probuzeni displeje, pri udalosti online a po minute.
+(function () {
+  var HOME_URL = 'https://barkingbunny.github.io/home-dashboard/';
+  var IDLE_MS = 5 * 60 * 1000, CHECK_TIMEOUT_MS = 10 * 1000, RETRY_MS = 60 * 1000, WAKE_GAP_MS = 5000;
+  var auto = new URLSearchParams(location.search).get('home') === '1';
+  var btn = document.getElementById('btnHome');
+  var lastActivity = Date.now(), lastTick = Date.now(), lastTry = 0;
+  var checking = false, pending = false;
+
+  function goHome() {
+    if (checking) return;
+    checking = true; lastTry = Date.now();
+    btn.textContent = 'Domů…';
+    var ac = new AbortController();
+    var timer = setTimeout(function () { ac.abort(); }, CHECK_TIMEOUT_MS);
+    fetch(HOME_URL + 'version.json?t=' + Date.now(), { cache: 'no-store', signal: ac.signal }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function () {
+      clearTimeout(timer);
+      location.href = HOME_URL;
+    }).catch(function () {
+      clearTimeout(timer);
+      checking = false; pending = true;
+      btn.textContent = 'Domů – bez spojení';
+    });
+  }
+
+  function retryIfDue(force) {
+    var idle = auto && Date.now() - lastActivity >= IDLE_MS;
+    if ((pending || idle) && (force || Date.now() - lastTry >= RETRY_MS)) goHome();
+  }
+
+  btn.addEventListener('click', function () { goHome(); });
+  ['pointerdown', 'touchstart', 'keydown', 'wheel'].forEach(function (name) {
+    document.addEventListener(name, function () { lastActivity = Date.now(); }, { passive: true, capture: true });
+  });
+  // Displej tabletu po minute zhasne a casovace stoji - proto se porovnava skutecny cas
+  // a probuzeni se pozna dvema zpusoby (visibilitychange a skok mezi tiky).
+  setInterval(function () {
+    var now = Date.now(), woke = now - lastTick > WAKE_GAP_MS;
+    lastTick = now;
+    if (!document.hidden) retryIfDue(woke);
+  }, 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) retryIfDue(true); });
+  window.addEventListener('online', function () { retryIfDue(true); });
+})();
 </script>
 </body>
 </html>
